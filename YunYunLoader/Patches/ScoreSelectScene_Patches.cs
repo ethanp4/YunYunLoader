@@ -19,6 +19,8 @@ namespace YunYunLoader.Patches
         private static async UniTask CollectWithModdedSongs(ScoreSelectScene instance, UniTask original)
         {
             await original;
+            // pick up any songs added, changed, or removed since song select was last opened
+            await Plugin.SyncCustomSongs();
 
             // reimplementation of ScoreSelectScene.CollectData
             // all members are private so we have to use reflection in order to recreate the functionality

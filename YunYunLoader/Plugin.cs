@@ -7,7 +7,6 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
-using System.Threading;
 using App;
 using Cysharp.Threading.Tasks;
 using ILib.ServInject;
@@ -39,12 +38,6 @@ namespace YunYunLoader
 
         private static readonly Dictionary<string, LoadedSource> LoadedSources = new Dictionary<string, LoadedSource>(StringComparer.OrdinalIgnoreCase);
         private static bool IsLoadingSongs;
-        private static bool InitialLoadDone;
-
-        private static readonly TimeSpan SongsChangeDebounce = TimeSpan.FromSeconds(1.5);
-        private static volatile bool songsDirty;
-        private static long lastSongsChangeTicks;
-        private FileSystemWatcher? songsWatcher;
 
         internal static bool IsModdedSongResult;
         internal static bool SavedIsPlayedPost;
@@ -65,58 +58,17 @@ namespace YunYunLoader
                 Logger.LogWarning("Created Songs directory at " + SongsPath);
             }
 
-            StartSongsWatcher();
-
             Logger.LogInfo("YunYunLoader loaded!");
         }
 
         async UniTaskVoid Start()
         {
             await LoadCustomSongs();
-            InitialLoadDone = true;
-            
+
             LocalizedStringDatabase db = LocalizationSettings.StringDatabase;
             PopulateScoreDataTable(db.GetTable("ScoreData"));
             // hook our table postprocessor into the localization system, the base game doesn't use it
             db.TablePostprocessor = new ScoreDataTablePostprocessor(db.TablePostprocessor);
-        }
-
-        // sync in the background once the Songs folder has been quiet for a moment (e.g. a copy finished)
-        private void Update()
-        {
-            if (!songsDirty || !InitialLoadDone || IsLoadingSongs)
-                return;
-            if (DateTime.UtcNow.Ticks - Interlocked.Read(ref lastSongsChangeTicks) < SongsChangeDebounce.Ticks)
-                return;
-
-            songsDirty = false;
-            SyncCustomSongs().Forget();
-        }
-
-        private void StartSongsWatcher()
-        {
-            try
-            {
-                songsWatcher = new FileSystemWatcher(SongsPath)
-                {
-                    IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size
-                };
-                FileSystemEventHandler onChanged = (_, __) =>
-                {
-                    Interlocked.Exchange(ref lastSongsChangeTicks, DateTime.UtcNow.Ticks);
-                    songsDirty = true;
-                };
-                songsWatcher.Created += onChanged;
-                songsWatcher.Deleted += onChanged;
-                songsWatcher.Changed += onChanged;
-                songsWatcher.Renamed += (s, e) => onChanged(s, e);
-                songsWatcher.EnableRaisingEvents = true;
-            }
-            catch (Exception e)
-            {
-                Log.LogWarning("Could not watch the Songs folder, use Reload Mods instead: " + e.Message);
-            }
         }
 
         // changes whenever any file inside a song folder is added, removed, or edited, or a zip is rewritten
@@ -214,7 +166,7 @@ namespace YunYunLoader
             }
         }
 
-        // incrementally load new/changed songs and unload removed ones, triggered by the Songs folder watcher
+        // incrementally load new/changed songs and unload removed ones, run whenever song select is opened
         internal static async UniTask SyncCustomSongs()
         {
             if (IsLoadingSongs || !Directory.Exists(SongsPath))
