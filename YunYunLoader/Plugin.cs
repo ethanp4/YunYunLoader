@@ -196,14 +196,18 @@ namespace YunYunLoader
                     .ToArray();
                 var currentSet = new HashSet<string>(currentSources, StringComparer.OrdinalIgnoreCase);
 
+                bool freedSongId = false;
+
                 int removedCount = 0;
                 foreach (string sourcePath in LoadedSources.Keys.Where(p => !currentSet.Contains(p)).ToList())
                 {
+                    if (LoadedSources[sourcePath].SongId != null)
+                        freedSongId = true;
                     UnloadSource(sourcePath);
                     removedCount++;
                 }
 
-                int addedCount = 0;
+                var sourcesToLoad = new List<(string Path, string Fingerprint)>();
                 foreach (string sourcePath in currentSources)
                 {
                     string fingerprint = GetFingerprint(sourcePath);
@@ -211,9 +215,23 @@ namespace YunYunLoader
                     {
                         if (existing.Fingerprint == fingerprint)
                             continue;
+                        if (existing.SongId != null)
+                            freedSongId = true;
                         UnloadSource(sourcePath);
                     }
+                    sourcesToLoad.Add((sourcePath, fingerprint));
+                }
 
+                //retry failed songs in case one of them is no longer a duplicate and can be loaded cleanly
+                if (freedSongId)
+                {
+                    foreach (KeyValuePair<string, LoadedSource> failed in LoadedSources.Where(entry => entry.Value.SongId == null).ToList())
+                        sourcesToLoad.Add((failed.Key, failed.Value.Fingerprint));
+                }
+
+                int addedCount = 0;
+                foreach ((string sourcePath, string fingerprint) in sourcesToLoad)
+                {
                     string? songId = Directory.Exists(sourcePath)
                         ? await LoadSongFromDirectory(sourcePath)
                         : await LoadSongFromZip(sourcePath);
@@ -228,7 +246,8 @@ namespace YunYunLoader
                     Log.LogInfo($"Loaded {addedCount} new custom song(s).");
                 }
                 if (removedCount > 0)
-                    Log.LogInfo($"Unloaded {removedCount} removed custom song(s).");            }
+                    Log.LogInfo($"Unloaded {removedCount} removed custom song(s).");
+            }
             finally
             {
                 IsLoadingSongs = false;
