@@ -71,30 +71,31 @@ namespace YunYunLoader
             db.TablePostprocessor = new ScoreDataTablePostprocessor(db.TablePostprocessor);
         }
 
-        // changes whenever any file inside a song folder is added, removed, or edited, or a zip is rewritten
+        // changes whenever anything at any depth inside a song folder is added, removed, renamed, or edited, or a zip is rewritten
         private static string GetFingerprint(string path)
         {
             if (Directory.Exists(path))
             {
                 long maxWriteTicks = Directory.GetLastWriteTimeUtc(path).Ticks;
                 long totalBytes = 0;
-                int fileCount = 0;
-                foreach (string file in Directory.EnumerateFiles(path))
+                int entryCount = 0;
+                // folders are included since renaming a file only updates its parent folder's write time
+                foreach (FileSystemInfo entry in new DirectoryInfo(path).EnumerateFileSystemInfos("*", SearchOption.AllDirectories))
                 {
                     try
                     {
-                        var fileInfo = new FileInfo(file);
-                        fileCount++;
-                        totalBytes += fileInfo.Length;
-                        if (fileInfo.LastWriteTimeUtc.Ticks > maxWriteTicks)
-                            maxWriteTicks = fileInfo.LastWriteTimeUtc.Ticks;
+                        entryCount++;
+                        if (entry is FileInfo fileInfo)
+                            totalBytes += fileInfo.Length;
+                        if (entry.LastWriteTimeUtc.Ticks > maxWriteTicks)
+                            maxWriteTicks = entry.LastWriteTimeUtc.Ticks;
                     }
                     catch
                     {
                         // ignore transient files disappearing mid-scan
                     }
                 }
-                return $"{fileCount}:{maxWriteTicks}:{totalBytes}";
+                return $"{entryCount}:{maxWriteTicks}:{totalBytes}";
             }
             var info = new FileInfo(path);
             return info.LastWriteTimeUtc.Ticks + ":" + info.Length;
@@ -173,6 +174,7 @@ namespace YunYunLoader
                 return;
 
             IsLoadingSongs = true;
+            var timer = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 string[] currentSources = Directory.GetDirectories(SongsPath)
@@ -213,6 +215,7 @@ namespace YunYunLoader
                 }
                 if (removedCount > 0)
                     Log.LogInfo($"Unloaded {removedCount} removed custom song(s).");
+                Log.LogInfo($"Song sync took {timer.ElapsedMilliseconds}ms (+{addedCount} / -{removedCount}).");
             }
             finally
             {
