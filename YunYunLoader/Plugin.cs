@@ -39,6 +39,9 @@ namespace YunYunLoader
         private static readonly Dictionary<string, LoadedSource> LoadedSources = new Dictionary<string, LoadedSource>(StringComparer.OrdinalIgnoreCase);
         private static bool IsLoadingSongs;
 
+        // true if every song loaded successfully in the last full load
+        private static bool LastLoadClean;
+
         internal static bool IsModdedSongResult;
         internal static bool SavedIsPlayedPost;
         internal static bool SavedIsRankingEntry;
@@ -113,10 +116,17 @@ namespace YunYunLoader
 
         internal static async UniTask<bool> LoadCustomSongs()
         {
+            // avoid rerunning a manual load a second time if a load is already running and reuse the result
             if (IsLoadingSongs)
-                return true;
+            {
+                while (IsLoadingSongs)
+                    await UniTask.Yield();
+                return LastLoadClean;
+            }
 
             IsLoadingSongs = true;
+            // stays false if this load throws partway through
+            LastLoadClean = false;
             try
             {
                 foreach (AudioClip oldClip in LoadedAudioClips.Values)
@@ -159,7 +169,8 @@ namespace YunYunLoader
                 Log.LogInfo($"Loaded {songsLoaded}/{songsAvailable} custom songs!");
 
                 // return true if everything loaded cleanly
-                return songsLoaded == songsAvailable;
+                LastLoadClean = songsLoaded == songsAvailable;
+                return LastLoadClean;
             }
             finally
             {
@@ -170,11 +181,14 @@ namespace YunYunLoader
         // incrementally load new/changed songs and unload removed ones, run whenever song select is opened
         internal static async UniTask SyncCustomSongs()
         {
-            if (IsLoadingSongs || !Directory.Exists(SongsPath))
+            if (!Directory.Exists(SongsPath))
                 return;
 
+            // wait for a running load (e.g. the startup load) so song select doesn't get a partial song list
+            while (IsLoadingSongs)
+                await UniTask.Yield();
+
             IsLoadingSongs = true;
-            var timer = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 string[] currentSources = Directory.GetDirectories(SongsPath)
@@ -214,9 +228,7 @@ namespace YunYunLoader
                     Log.LogInfo($"Loaded {addedCount} new custom song(s).");
                 }
                 if (removedCount > 0)
-                    Log.LogInfo($"Unloaded {removedCount} removed custom song(s).");
-                Log.LogInfo($"Song sync took {timer.ElapsedMilliseconds}ms (+{addedCount} / -{removedCount}).");
-            }
+                    Log.LogInfo($"Unloaded {removedCount} removed custom song(s).");            }
             finally
             {
                 IsLoadingSongs = false;
