@@ -27,6 +27,7 @@ namespace YunYunLoader
         internal static ManualLogSource Log;
         
         internal static readonly Dictionary<string, AudioClip> LoadedAudioClips = new Dictionary<string, AudioClip>();
+        internal static readonly HashSet<AudioClip> ClipsPendingDestroy = new HashSet<AudioClip>();
         internal static readonly Dictionary<string, Sprite> LoadedSprites = new Dictionary<string, Sprite>();
         internal static readonly Dictionary<string, ModdedScoreData> ModdedSongs = new Dictionary<string, ModdedScoreData>();
         private sealed class LoadedSource
@@ -109,7 +110,10 @@ namespace YunYunLoader
             foreach (AudioSource source in UnityEngine.Object.FindObjectsByType<AudioSource>(FindObjectsSortMode.None))
             {
                 if (source.clip == clip)
+                {
+                    ClipsPendingDestroy.Add(clip);
                     return;
+                }
             }
             UnityEngine.Object.Destroy(clip);
         }
@@ -191,6 +195,13 @@ namespace YunYunLoader
             IsLoadingSongs = true;
             try
             {
+                // a preview replaced by another song drops its clip without calling UnloadAsset, so clean up leftovers here too
+                foreach (AudioClip pendingClip in ClipsPendingDestroy.ToList())
+                {
+                    ClipsPendingDestroy.Remove(pendingClip);
+                    DestroyAudioClipIfUnused(pendingClip);
+                }
+
                 string[] currentSources = Directory.GetDirectories(SongsPath)
                     .Concat(Directory.GetFiles(SongsPath, "*.zip"))
                     .ToArray();
